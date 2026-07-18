@@ -528,7 +528,7 @@ def selftest():
     bp = brand_pattern("bear")
     ok("brand match is word-bounded", bp.search("love my bear") and not bp.search("unbearable"))
     ok("multiword brand tolerates hyphen",
-       brand_pattern("sleep number").search("a Sleep-Number bed"))
+       brand_pattern("acme audio").search("an Acme-Audio headset"))
 
     # Smoothing: no exploding ratios on empty denominators.
     s = sentiment(["I love this, highly recommend"] * 5)

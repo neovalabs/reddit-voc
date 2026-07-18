@@ -112,7 +112,7 @@ python3 reddit_voc.py headphones --brands "sony,bose" --issues audio-issues.json
 
 **What you cannot see.** Removed and deleted content is gone. Moderation strips complaints as well as spam, in unknown proportion — one subreddit tested deletes roughly three quarters of submissions. Treat every rate here as a rate among *surviving* posts.
 
-**Check the subreddit is what you think it is.** Brand subreddits are far rarer than people assume, and brand names collide. `r/Casper` is Casper, Wyoming. `r/Purple` is the colour. Most major consumer brands have no subreddit at all, and the general category community is where the conversation actually happens.
+**Check the subreddit is what you think it is.** Brand subreddits are far rarer than people assume, and brand names collide. `r/Corona` is a city in California, not the drink; `r/Java` is a programming language, not a coffee. Most major consumer brands have no subreddit at all, and the general category community is where the conversation actually happens.
 
 ## Notes
 
