@@ -82,7 +82,10 @@ python3 reddit_voc.py SEO --days 30                       # what a community tal
 python3 reddit_voc.py SEO --days 90 --query "core update" # narrow to a topic
 python3 reddit_voc.py headphones --brands "sony,bose,sennheiser,anker"
 python3 reddit_voc.py headphones --brands "sony,bose" --themes --json
+python3 reddit_voc.py headphones --brands "sony,bose" --verbatims       # real quotes, not just numbers
 ```
+
+A fingerprint tells you *that* a brand over-indexes on "battery life"; `--verbatims` shows you the actual comments behind it, top-voted, split into what people praise and what they complain about, plus one real example per complaint axis. The sentiment tag is decided on the *same sentence* that gets quoted, so the text and its label can never disagree. It is still a lexical read — sarcasm and negation slip through — so treat every quote as a thread worth opening, not a line to paste into a slide. `--quotes N` sets how many per brand per tone (default 3).
 
 Measure a brand community against neutral ground:
 

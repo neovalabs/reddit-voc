@@ -395,6 +395,71 @@ def themes(texts, n=2, top=15):
     return c.most_common(top)
 
 
+def clean_body(body):
+    """Strip quoted-reply lines (they double-count someone else's words) and URLs."""
+    b = re.sub(r"^\s*(?:&gt;|>).*$", "", body or "", flags=re.M)
+    b = re.sub(r"https?://\S+", "", b)
+    return re.sub(r"\s+", " ", b).strip()
+
+
+def split_sentences(text):
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) > 15]
+
+
+def _trim(s, maxlen=240):
+    s = s.strip()
+    return (s[:maxlen].rstrip() + "…") if len(s) > maxlen else s
+
+
+def verbatims(corpus, brands, issues, k=3, min_len=25):
+    """Representative comments, so a fingerprint number can be read as words.
+
+    Sentiment and issue labels are decided on the SAME sentence that is quoted,
+    not the whole comment, so the displayed text can never disagree with the tag
+    it was filed under. Sarcasm and negation still escape a lexical read — these
+    are pointers to threads worth opening, not evidence to cite verbatim.
+    """
+    comments = []
+    for t in corpus.threads:
+        for c in t["comments"]:
+            body = clean_body(c.get("body"))
+            if len(body) >= min_len:
+                comments.append({"text": body, "score": c.get("score", 0),
+                                 "url": t.get("url", "")})
+
+    def pick(pat, polarity):
+        cand = []
+        for c in comments:
+            for s in split_sentences(c["text"]):
+                if not pat.search(s):
+                    continue
+                pos, neg = POSITIVE.search(s), NEGATIVE.search(s)
+                if polarity == "pos" and not (pos and not neg):
+                    continue
+                if polarity == "neg" and not (neg and not pos):
+                    continue
+                cand.append({"score": c["score"], "quote": _trim(s), "url": c["url"]})
+                break
+        cand.sort(key=lambda c: c["score"], reverse=True)
+        return cand[:k]
+
+    out = {"brands": {}, "issues": {}}
+    for b in brands:
+        pat = brand_pattern(b)
+        out["brands"][b] = {"positive": pick(pat, "pos"), "negative": pick(pat, "neg")}
+    for label, rx in issues.items():
+        pat = re.compile(rx, re.I)
+        cand = []
+        for c in comments:
+            for s in split_sentences(c["text"]):
+                if pat.search(s):
+                    cand.append({"score": c["score"], "quote": _trim(s), "url": c["url"]})
+                    break
+        cand.sort(key=lambda c: c["score"], reverse=True)
+        out["issues"][label] = {"count": len(cand), "examples": cand[:k]}
+    return out
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Rendering
 # ─────────────────────────────────────────────────────────────────────────────
@@ -463,6 +528,26 @@ def render(corpus, args, issues, neutral=None):
                 print("    skipped, too few mentions: %s" % ", ".join(fp["skipped"]))
             print()
 
+    if args.verbatims:
+        brands = [b.strip() for b in (args.brands or "").split(",") if b.strip()]
+        v = verbatims(corpus, brands, issues, k=args.quotes)
+        if brands:
+            print("  What people say  (top-voted, lexical — open the thread before quoting)")
+            for b, d in v["brands"].items():
+                print("    ── %s ──" % b)
+                for tag, quotes in (("+", d["positive"]), ("-", d["negative"])):
+                    for q in quotes:
+                        print("      %s %4d▲  %s" % (tag, q["score"], q["quote"][:96]))
+                    if not quotes:
+                        print("      %s (nothing clear above the noise floor)" % tag)
+            print()
+        print("  Issue examples  (a real comment behind each complaint axis)")
+        for label, d in sorted(v["issues"].items(), key=lambda x: -x[1]["count"]):
+            if not d["examples"]:
+                continue
+            print("    %-22s (%d)  %s" % (label, d["count"], d["examples"][0]["quote"][:80]))
+        print()
+
     if neutral is not None and args.brand:
         g = venue_gap(corpus.docs(), neutral.docs(), args.brand)
         print("  Venue gap  '%s' in r/%s vs r/%s" %
@@ -508,6 +593,9 @@ def to_json(corpus, args, issues, neutral=None):
         brands = [b.strip() for b in args.brands.split(",") if b.strip()]
         out["share_of_voice"] = share_of_voice(docs, brands)
         out["fingerprint"] = fingerprint(docs, brands, issues, args.min_docs)
+    if args.verbatims:
+        brands = [b.strip() for b in (args.brands or "").split(",") if b.strip()]
+        out["verbatims"] = verbatims(corpus, brands, issues, k=args.quotes)
     if neutral is not None and args.brand:
         out["venue_gap"] = venue_gap(docs, neutral.docs(), args.brand)
         out["venue_gap"]["robustness"] = robustness(docs, neutral.docs(), args.brand)
@@ -564,6 +652,22 @@ def selftest():
     rb = robustness(same, same, "acme")
     ok("robustness returns a range", rb["low"] <= rb["high"])
 
+    # Verbatims: label is decided on the quoted sentence, so text and tag agree.
+    corp = Corpus("t", [], [{"url": "u", "comments": [
+        {"body": "The acme is terrible and I regret buying it.", "score": 9},
+        {"body": "Honestly I love my acme, best purchase ever.", "score": 4},
+    ]}])
+    v = verbatims(corp, ["acme"], {"defect": r"regret|broke"}, k=3)
+    ok("positive verbatim carries positive text",
+       any("love" in q["quote"] for q in v["brands"]["acme"]["positive"]))
+    ok("negative verbatim carries negative text",
+       any("regret" in q["quote"] for q in v["brands"]["acme"]["negative"]))
+    ok("verbatims never cross tone",
+       not any(NEGATIVE.search(q["quote"]) for q in v["brands"]["acme"]["positive"]))
+    ok("issue example is found", v["issues"]["defect"]["count"] >= 1)
+    ok("quoted-reply lines are stripped",
+       clean_body("&gt; someone else said\nmy own reply") == "my own reply")
+
     width = max(len(c[0]) for c in checks) + 2
     for label, passed in checks:
         print("  %s %s" % ("PASS" if passed else "FAIL", label.ljust(width)))
@@ -608,6 +712,10 @@ def main():
                     help="minimum mentions before a brand is scored (default 100)")
     ap.add_argument("--questions", type=int, default=12, help="how many questions to list")
     ap.add_argument("--themes", action="store_true", help="include recurring-phrase mining")
+    ap.add_argument("--verbatims", action="store_true",
+                    help="quote real comments per brand (pos/neg) and per complaint axis")
+    ap.add_argument("--quotes", type=int, default=3, dest="quotes",
+                    help="verbatims per brand per tone (default 3)")
     ap.add_argument("--save", metavar="FILE", help="write the raw corpus as JSON")
     ap.add_argument("--fixture", metavar="FILE", help="analyse a saved corpus instead of fetching")
     ap.add_argument("--vs-fixture", metavar="FILE", dest="vs_fixture",
