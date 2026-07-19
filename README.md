@@ -49,6 +49,32 @@ Voice of Customer  r/SyntheticGear
         quality / durability     238  █████████████████████▶
 ```
 
+## Install
+
+No package to install and nothing to build. You need **Python 3.8+** and the single `reddit_voc.py` file.
+
+```bash
+# Option A: clone the repo
+git clone https://github.com/seoprocheck/reddit-voc.git
+cd reddit-voc
+
+# Option B: grab just the one file
+curl -O https://raw.githubusercontent.com/seoprocheck/reddit-voc/main/reddit_voc.py
+```
+
+Confirm it runs (no network needed, exercises the analysis internals):
+
+```bash
+python3 reddit_voc.py --selftest        # expect: 15/15 passed
+```
+
+Then try it on the bundled fixture before hitting the live archive:
+
+```bash
+python3 reddit_voc.py --fixture fixtures/sample-corpus.json \
+  --brands "Acme Audio,Zenith,Northwind,Kestrel" --min-docs 25
+```
+
 ## Usage
 
 ```bash
