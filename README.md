@@ -9,7 +9,10 @@
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-brightgreen">
   <img alt="No API key" src="https://img.shields.io/badge/API%20key-none-orange">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-black">
+  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-yellow">
 </p>
+
+<p align="center"><em><strong>Beta.</strong> It runs end to end and passes its <code>--selftest</code>, but flags and output formats may still change. Issues and feedback welcome.</em></p>
 
 ---
 
