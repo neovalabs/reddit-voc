@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-reddit-voc — voice-of-customer mining for any subreddit.
+reddit-voc: brand mentions, complaints and questions from any subreddit.
 
-Pulls posts and comments, then reports brand share-of-voice, peer-baselined
-complaint fingerprints, the brand-sub vs neutral-ground sentiment gap, and the
-questions your market is actually asking.
+Pulls posts and comments, then reports share of voice, a complaint index per
+brand, the sentiment gap between a brand's subreddit and a neutral one, and the
+most-commented questions.
 
-No API keys, no OAuth, no dependencies. Reads from Arctic Shift, the maintained
-public Reddit archive, so it works from hosts that reddit.com itself blocks.
+No Reddit login, API key or dependencies. Data comes from Arctic Shift, a public
+Reddit archive.
 
-MIT © SEO Pro Check
+MIT License. https://github.com/neovalabs/reddit-voc
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 API = "https://arctic-shift.photon-reddit.com/api"
-UA = "reddit-voc/1.0 (+https://github.com/seoprocheck/reddit-voc)"
+UA = "reddit-voc/1.0 (+https://github.com/neovalabs/reddit-voc)"
 PAGE = 100          # server maximum per request
 POLITE = 0.4        # seconds between requests; free service, don't hammer it
 
@@ -88,6 +88,7 @@ class ArcticShift:
     def __init__(self, verbose=True):
         self.verbose = verbose
         self.calls = 0
+        self.failed = None      # last request that never got an answer
 
     def _log(self, msg):
         if self.verbose:
@@ -104,6 +105,7 @@ class ArcticShift:
                 self.calls += 1
                 if body.get("error"):
                     self._log("  ! API: %s" % body["error"])
+                    self.failed = str(body["error"])
                     return []
                 return body.get("data") or []
             except urllib.error.HTTPError as e:
@@ -113,13 +115,20 @@ class ArcticShift:
                     time.sleep(backoff)
                     backoff *= 2
                     continue
+                if e.code >= 500 and attempt < 2:
+                    self._log("  · HTTP %s, retrying in %.0fs" % (e.code, backoff))
+                    time.sleep(backoff)
+                    backoff *= 2
+                    continue
                 self._log("  ! HTTP %s" % e.code)
+                self.failed = "HTTP %s" % e.code
                 return []
             except Exception as e:  # network flake, malformed JSON
-                self._log("  ! %s — retrying in %.0fs" % (e, backoff))
+                self._log("  ! %s, retrying in %.0fs" % (e, backoff))
                 time.sleep(backoff)
                 backoff *= 2
         self._log("  ! gave up after %d attempts" % retries)
+        self.failed = "no answer after %d attempts" % retries
         return []
 
     def posts(self, subreddit, after, before, query=None, cap=20000):
@@ -207,7 +216,7 @@ class Corpus:
                 "author": p.get("author"), "flair": p.get("link_flair_text"),
                 "created": iso(p.get("created_utc")),
                 "url": "https://reddit.com/comments/%s" % p.get("id"),
-                "removed": body in DEAD_BODIES,
+                "removed": bool(body) and body in DEAD_BODIES,
             })
 
         live = [p for p in posts if not p["removed"]]
@@ -229,7 +238,7 @@ class Corpus:
             thread = dict(p)
             thread["comments"] = cs
             threads.append(thread)
-            api._log("  [%d/%d] %3d comments — %s" % (i, len(targets), len(cs), p["title"][:52]))
+            api._log("  [%d/%d] %3d comments: %s" % (i, len(targets), len(cs), p["title"][:52]))
 
         return cls(subreddit, live, threads)
 
@@ -489,7 +498,7 @@ def render(corpus, args, issues, neutral=None):
     qs, qtotal = questions(corpus.posts)
     if qs:
         pct = 100.0 * qtotal / len(corpus.posts) if corpus.posts else 0
-        print("  Most-asked  (%d of %d posts are questions — %.0f%%)" %
+        print("  Most-asked  (%d of %d posts are questions, %.0f%%)" %
               (qtotal, len(corpus.posts), pct))
         for p in qs[:args.questions]:
             print("    %4dc %4dp  %s" % (p["num_comments"], p["score"], p["title"][:60]))
@@ -532,14 +541,14 @@ def render(corpus, args, issues, neutral=None):
         brands = [b.strip() for b in (args.brands or "").split(",") if b.strip()]
         v = verbatims(corpus, brands, issues, k=args.quotes)
         if brands:
-            print("  What people say  (top-voted, lexical — open the thread before quoting)")
+            print("  What people say  (top-voted, matched by keyword, so open the thread before quoting)")
             for b, d in v["brands"].items():
                 print("    ── %s ──" % b)
                 for tag, quotes in (("+", d["positive"]), ("-", d["negative"])):
                     for q in quotes:
                         print("      %s %4d▲  %s" % (tag, q["score"], q["quote"][:96]))
                     if not quotes:
-                        print("      %s (nothing clear above the noise floor)" % tag)
+                        print("      %s (no clear example)" % tag)
             print()
         print("  Issue examples  (a real comment behind each complaint axis)")
         for label, d in sorted(v["issues"].items(), key=lambda x: -x[1]["count"]):
@@ -556,13 +565,13 @@ def render(corpus, args, issues, neutral=None):
             print("    %s  n=%-6d %3d pos / %3d neg  (%.0f%% / %.0f%%)  ratio %.2f" %
                   (label, v["n"], v["pos_n"], v["neg_n"], v["pos"], v["neg"], v["ratio"]))
         print()
-        verdict = ("representative — safe to cite" if g["gap"] < 1.3 else
-                   "skewed — a shopper cross-checking will find a different story" if g["gap"] < 2 else
-                   "heavily skewed — treat this community as marketing, not evidence")
+        verdict = ("similar on both sides" if g["gap"] < 1.3 else
+                   "skewed, the two communities disagree" if g["gap"] < 2 else
+                   "heavily skewed, don't cite the brand's community alone")
         print()
         print("    GAP %.2fx  %s" % (g["gap"], verdict))
         if min(g["own"]["n"], g["neutral"]["n"]) < 50:
-            print("    (!) small sample — under 50 documents on one side")
+            print("    (!) small sample, under 50 documents on one side")
 
         rb = robustness(corpus.docs(), neutral.docs(), args.brand)
         if rb["stable"]:
@@ -694,13 +703,13 @@ def load_issues(path):
 def main():
     ap = argparse.ArgumentParser(
         prog="reddit_voc.py",
-        description="Voice-of-customer mining for any subreddit. No API keys, zero deps.",
-        epilog="Arctic Shift is a free community archive — the defaults are deliberately "
-               "polite. Pull once with --save, then re-analyse the saved corpus offline.")
+        description="Brand mentions, complaints and questions from any subreddit. No API keys or dependencies.",
+        epilog="Arctic Shift is a free community archive, so requests are spaced out. "
+               "Pull once with --save, then analyze the saved file offline.")
     ap.add_argument("subreddit", nargs="?", help="subreddit name, without the r/")
     ap.add_argument("--days", type=int, default=30, help="lookback window (default 30)")
     ap.add_argument("--top", type=int, default=40,
-                    help="fetch comments for the N most-engaged threads (default 40)")
+                    help="fetch comments for the N highest-scored threads (default 40)")
     ap.add_argument("--query", help="only posts matching this full-text search")
     ap.add_argument("--brands", help="comma-separated brands for share-of-voice + fingerprint")
     ap.add_argument("--brand", help="single brand for the --vs venue-gap comparison")
@@ -717,7 +726,7 @@ def main():
     ap.add_argument("--quotes", type=int, default=3, dest="quotes",
                     help="verbatims per brand per tone (default 3)")
     ap.add_argument("--save", metavar="FILE", help="write the raw corpus as JSON")
-    ap.add_argument("--fixture", metavar="FILE", help="analyse a saved corpus instead of fetching")
+    ap.add_argument("--fixture", metavar="FILE", help="analyze a saved corpus instead of fetching")
     ap.add_argument("--vs-fixture", metavar="FILE", dest="vs_fixture",
                     help="saved corpus to use as the neutral side of --brand")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
@@ -729,7 +738,7 @@ def main():
         sys.exit(selftest())
 
     if not args.subreddit and not args.fixture:
-        ap.error("give a subreddit, or --fixture to analyse a saved corpus")
+        ap.error("give a subreddit, or --fixture to analyze a saved corpus")
     if args.vs and not args.brand:
         ap.error("--vs needs --brand to say which brand to compare")
     if args.vs_fixture and not args.brand:
@@ -748,8 +757,10 @@ def main():
                   file=sys.stderr)
         corpus = Corpus.fetch(api, args.subreddit, args.days, args.top, args.query)
         if not corpus.posts:
-            raise SystemExit("No posts found. Check the subreddit name — it is case-insensitive "
-                             "but must exist, and many brand subreddits do not.")
+            if api.failed:
+                raise SystemExit("Arctic Shift, the Reddit archive this reads, didn't answer (%s). "
+                                 "Try again later." % api.failed)
+            raise SystemExit("No posts found. Check the subreddit name and the date range.")
 
     neutral = None
     if args.vs_fixture:
@@ -759,6 +770,10 @@ def main():
         if not args.json and not args.quiet:
             print("Fetching neutral ground r/%s..." % args.vs, file=sys.stderr)
         neutral = Corpus.fetch(api, args.vs, args.days, args.top)
+
+    if api.failed:      # shown even with -q or --json: the numbers are partial
+        print("warning: some requests to Arctic Shift failed (%s), so this data is incomplete."
+              % api.failed, file=sys.stderr)
 
     if args.save:
         with open(args.save, "w") as f:
